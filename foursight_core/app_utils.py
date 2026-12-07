@@ -123,8 +123,11 @@ class AppUtilsCore(ReactApi, Routes):
         self.stage = Stage(self.prefix)
         self.sqs = SQS(self.prefix)
         self.check_setup_file = self._locate_check_setup_file()
+        self.check_setup_overlay_file = self._locate_check_setup_overlay_file(self.check_setup_file,
+                                                                               self.get_default_env())
         logger.info(f"Using check_setup file: {self.check_setup_file}")
-        self.check_handler = CheckHandler(self.prefix, self.package_name, self.check_setup_file, self.get_default_env())
+        self.check_handler = CheckHandler(self.prefix, self.package_name, self.check_setup_file,
+                                          self.get_default_env(), self.check_setup_overlay_file)
         self.CheckResult = self.check_handler.CheckResult
         self.ActionResult = self.check_handler.ActionResult
         self.jin_env = jinja2.Environment(
@@ -2018,6 +2021,29 @@ class AppUtilsCore(ReactApi, Routes):
 
     def _locate_check_setup_file(self) -> Optional[str]:
         return self._locate_config_file(AppUtilsCore.CHECK_SETUP_FILE_NAME)
+
+    def _locate_check_setup_overlay_file(self, setup_file: Optional[str], env: Optional[str]) -> Optional[str]:
+        """Find an optional environment overlay beside the selected setup file.
+
+        Environment aliases are normalized before lookup, so an overlay has one
+        canonical name regardless of how ENV_NAME was supplied.
+        """
+        if not setup_file or not env:
+            return None
+        from dcicutils.env_utils import infer_foursight_from_env
+        canonical_env = infer_foursight_from_env(envname=env)
+        setup_dir = os.path.dirname(setup_file)
+        stem, extension = os.path.splitext(os.path.basename(setup_file))
+        overlay_dir = os.environ.get('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', setup_dir)
+        candidates = (
+            os.path.join(overlay_dir, f'{stem}.{canonical_env}{extension}'),
+            os.path.join(overlay_dir, f'{stem}-{canonical_env}{extension}'),
+            os.path.join(overlay_dir, canonical_env + extension),
+        )
+        for candidate in candidates:
+            if os.path.isfile(candidate) and os.stat(candidate).st_size > 0:
+                return candidate
+        return None
 
     def _locate_config_file(self, file_name: str) -> Optional[str]:
         """

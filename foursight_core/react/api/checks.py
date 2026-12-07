@@ -15,8 +15,10 @@ logger = logging.getLogger(__name__)
 
 class Checks:
 
-    def __init__(self, check_setup, envs: Envs):
-        self._check_setup_raw = check_setup
+    def __init__(self, check_setup, envs: Envs, raw_check_setup=None):
+        # ``check_setup`` is the effective setup used by UI consumers; raw is
+        # retained separately for the diagnostics endpoint.
+        self._check_setup_raw = raw_check_setup if raw_check_setup is not None else check_setup
         self._check_setup = copy.deepcopy(check_setup)
         self._envs = envs
 
