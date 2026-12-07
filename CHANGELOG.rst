@@ -11,7 +11,7 @@ Change Log
 * 2026-12-07
 * Added optional per-environment check-setup overlays: ``check_setup.<env>.json`` (or
   ``check_setup-<env>.json``) beside the base setup file, or in
-  ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``, is applied as an RFC 7386 JSON merge patch
+  ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``, is applied as an RFC 7396 JSON merge patch
   (``null`` deletes a key; arrays and scalars replace; inputs are not mutated). The
   environment name is canonicalized before lookup. See ``locate_check_setup_overlay`` and
   ``merge_check_setup_patch`` in ``check_utils.py``.

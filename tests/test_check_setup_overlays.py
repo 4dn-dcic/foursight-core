@@ -48,7 +48,7 @@ def write_json(path, data):
 
 class TestMergePatch:
 
-    def test_rfc7386_semantics(self):
+    def test_rfc7396_semantics(self):
         document = {'a': 'b', 'c': {'d': 'e', 'f': 'g'}, 'list': [1, 2, 3], 'keep': 1}
         patch = {'a': 'z', 'c': {'f': None, 'h': 'i'}, 'list': [9], 'new': {'x': None, 'y': 1}}
         assert merge_check_setup_patch(document, patch) == {
@@ -72,7 +72,7 @@ class TestMergePatch:
         ([1, 2], {'a': 'b', 'c': None}, {'a': 'b'}),
         ({}, {'a': {'bb': {'ccc': None}}}, {'a': {'bb': {}}}),
     ])
-    def test_rfc7386_appendix_examples(self, document, patch, expected):
+    def test_rfc7396_appendix_examples(self, document, patch, expected):
         assert merge_check_setup_patch(document, patch) == expected
 
     def test_inputs_not_mutated_and_result_not_aliased(self):

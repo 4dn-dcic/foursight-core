@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 def merge_check_setup_patch(document, patch):
-    """Apply an RFC 7386 JSON merge patch without mutating either input."""
+    """Apply an RFC 7396 JSON merge patch without mutating either input."""
     if not isinstance(patch, dict):
         return copy.deepcopy(patch)
     result = copy.deepcopy(document) if isinstance(document, dict) else {}
@@ -63,7 +63,7 @@ def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
     For a setup file ``<stem><ext>`` (e.g. ``check_setup.json``) and an env whose canonical
     Foursight name is ``<env>``, looks for ``<stem>.<env><ext>`` then ``<stem>-<env><ext>`` in
     ``overlay_dir`` (default: the setup file's directory; ``CheckHandler`` passes
-    ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``). The overlay is applied as an RFC 7386 merge patch
+    ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``). The overlay is applied as an RFC 7396 merge patch
     (see ``merge_check_setup_patch``): ``null`` deletes a key, arrays and scalars replace.
     """
     if not check_setup_file or not env:
