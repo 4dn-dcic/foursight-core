@@ -39,7 +39,14 @@ apply_merge_patch = merge_check_setup_patch
 
 
 def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
-    """Return the first non-empty canonical environment overlay, if present."""
+    """Return the first non-empty canonical environment overlay, if present.
+
+    For a setup file ``<stem><ext>`` (e.g. ``check_setup.json``) and an env whose canonical
+    Foursight name is ``<env>``, looks for ``<stem>.<env><ext>`` then ``<stem>-<env><ext>`` in
+    ``overlay_dir`` (default: the setup file's directory; ``CheckHandler`` passes
+    ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``). The overlay is applied as an RFC 7386 merge patch
+    (see ``merge_check_setup_patch``): ``null`` deletes a key, arrays and scalars replace.
+    """
     if not check_setup_file or not env:
         return None
     canonical_env = infer_foursight_from_env(envname=env)
@@ -218,6 +225,9 @@ class CheckHandler(object):
         Also takes care of ensuring that multiple checks were not written with the
         same name and adds check module information to the check setup. Accordingly,
         verifies that each check in the check_setup is a real check.
+
+        Check-name and schema validation is offline. Only when strict_environment is
+        true are schedule environment names checked against the environment service.
         """
         found_checks = self.locate_defined_checks()
         for check_name in check_setup:
