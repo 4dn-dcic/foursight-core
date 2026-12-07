@@ -4,7 +4,9 @@ import re
 from foursight_core.environment import Environment
 from dcicutils.common import CHALICE_STAGES
 from dcicutils.env_base import EnvBase
-from dcicutils.env_utils import full_env_name, short_env_name, infer_foursight_from_env
+from dcicutils.env_utils import full_env_name, short_env_name, infer_foursight_from_env, get_env_real_url
+from dcicutils import s3_utils
+from dcicutils.s3_utils import HealthPageKey
 from dcicutils.lang_utils import disjoined_list
 from unittest import mock
 
@@ -20,6 +22,31 @@ CONFIG_KEYS = ['ff_env', 'es', 'fourfront']
 # the EnvUtils API calls... not clear why, but separating into two runs
 # is the only way to clear this for now - Will Sept 8 2022
 pytestmark = [pytest.mark.integrated]
+
+
+@pytest.fixture(autouse=True)
+def stub_live_health_pages():
+    """
+    s3Utils reads each portal's live /health?format=json page to learn its ES URL. Those public portals
+    (e.g. staging.4dnucleome.org) are outside this repo's control and intermittently return 5xx, which made
+    these tests flaky. The env bucket and portal-URL resolution stay real; only the health page is stubbed,
+    reporting an ES URL that embeds the portal's full env name (the shape the real health pages report).
+    """
+    url_to_env = {}
+
+    def recording_get_env_real_url(envname):
+        url = get_env_real_url(envname)
+        url_to_env[url] = full_env_name(envname)
+        return url
+
+    def fake_health_page_get(self, health_page_key, *, default=None, force=False):
+        if health_page_key != HealthPageKey.ELASTICSEARCH:
+            return default
+        return f"search-{url_to_env[self.url]}-stub.us-east-1.es.amazonaws.com:443"
+
+    with mock.patch.object(s3_utils, 'get_env_real_url', recording_get_env_real_url):
+        with mock.patch.object(s3_utils.s3Utils, 'health_page_get', fake_health_page_get):
+            yield
 
 
 def test_get_env_bucket_name():
