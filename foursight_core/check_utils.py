@@ -46,8 +46,7 @@ def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
     directory = overlay_dir or os.path.dirname(check_setup_file)
     stem, extension = os.path.splitext(os.path.basename(check_setup_file))
     candidates = (f'{stem}.{canonical_env}{extension}',
-                  f'{stem}-{canonical_env}{extension}',
-                  f'{canonical_env}{extension}')
+                  f'{stem}-{canonical_env}{extension}')
     for name in candidates:
         path = os.path.join(directory, name)
         if os.path.isfile(path) and os.stat(path).st_size > 0:
@@ -60,7 +59,7 @@ class CheckHandler(object):
     Class CheckHandler is a collection of utils related to checks
     """
     def __init__(self, foursight_prefix, check_package_name='foursight_core', check_setup_file=None,
-                 env=None, check_setup_overlay_file=None, strict_environment=False):
+                 env=None, check_setup_overlay_file=None, strict_environment=True):
         self.prefix = foursight_prefix
         self.check_package_name = check_package_name
         self.decorators = Decorators(foursight_prefix)
@@ -250,7 +249,8 @@ class CheckHandler(object):
                                         f' must have a dictionary value.')
                 for env_name, env_detail in schedule.items():
                     env_name = infer_foursight_from_env(envname=env_name)
-                    if strict_environment and not self.environment.is_valid_environment_name(env_name, or_all=True, strict=True):
+                    if strict_environment and not self.environment.is_valid_environment_name(
+                            env_name, or_all=True, strict=True):
                         raise BadCheckSetup(f'Environment "{env_name}" in schedule "{sched_name}" for "{check_name}"'
                                             f' in check_setup.json is not an existing environment.'
                                             f' Environments are defined in the global env bucket'

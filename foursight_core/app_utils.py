@@ -123,8 +123,8 @@ class AppUtilsCore(ReactApi, Routes):
         self.stage = Stage(self.prefix)
         self.sqs = SQS(self.prefix)
         self.check_setup_file = self._locate_check_setup_file()
-        self.check_setup_overlay_file = self._locate_check_setup_overlay_file(self.check_setup_file,
-                                                                               self.get_default_env())
+        self.check_setup_overlay_file = self._locate_check_setup_overlay_file(
+            self.check_setup_file, self.get_default_env())
         logger.info(f"Using check_setup file: {self.check_setup_file}")
         self.check_handler = CheckHandler(self.prefix, self.package_name, self.check_setup_file,
                                           self.get_default_env(), self.check_setup_overlay_file)
@@ -2038,7 +2038,6 @@ class AppUtilsCore(ReactApi, Routes):
         candidates = (
             os.path.join(overlay_dir, f'{stem}.{canonical_env}{extension}'),
             os.path.join(overlay_dir, f'{stem}-{canonical_env}{extension}'),
-            os.path.join(overlay_dir, canonical_env + extension),
         )
         for candidate in candidates:
             if os.path.isfile(candidate) and os.stat(candidate).st_size > 0:
