@@ -17,6 +17,9 @@ from foursight_core.react.api.checks import Checks
 
 PREFIX = 'foursight-core-overlay-test'
 ALIASES = {'fourfront-data': 'data', 'data': 'data', 'fourfront-staging': 'staging', 'staging': 'staging'}
+# Each group is one env's (full, short, public) names; see check_setup_overlay_env_names.
+ALIAS_GROUPS = [('fourfront-data', 'data'), ('fourfront-staging', 'staging'),
+                ('smaht-production', 'production', 'data-public')]
 KNOWN_CHECKS = {'check_a': 'mod_a', 'check_b': 'mod_b'}
 
 
@@ -24,8 +27,21 @@ def canonical(envname):
     return ALIASES.get(envname, envname)
 
 
+def env_aliases(env):
+    for group in ALIAS_GROUPS:
+        if env in group:
+            return [env] + [name for name in group if name != env]
+    return [env]
+
+
 @pytest.fixture
-def offline():
+def aliases():
+    with mock.patch.object(check_utils, 'check_setup_overlay_env_names', side_effect=env_aliases) as names:
+        yield names
+
+
+@pytest.fixture
+def offline(aliases):
     with mock.patch.object(EnvUtils, 'FOURSIGHT_BUCKET_PREFIX', PREFIX), \
             mock.patch.object(check_utils, 'infer_foursight_from_env', side_effect=lambda envname: canonical(envname)):
         with mock.patch.object(CheckHandler, 'locate_defined_checks', return_value=dict(KNOWN_CHECKS)):
@@ -97,12 +113,42 @@ class TestOverlayLookup:
         assert locate_check_setup_overlay(setup, 'data') == overlay
         assert locate_check_setup_overlay(setup, 'staging') is None
 
-    def test_dash_form_and_precedence(self, tmp_path, offline):
+    def test_dash_form(self, tmp_path, offline):
         setup = write_json(tmp_path / 'check_setup.json', {})
         dashed = write_json(tmp_path / 'check_setup-data.json', {})
         assert locate_check_setup_overlay(setup, 'data') == dashed
-        dotted = write_json(tmp_path / 'check_setup.data.json', {})
-        assert locate_check_setup_overlay(setup, 'data') == dotted
+
+    @pytest.mark.parametrize('file_name', ['smaht-production', 'production', 'data-public'])
+    @pytest.mark.parametrize('env', ['smaht-production', 'production', 'data-public'])
+    def test_any_alias_names_the_overlay(self, tmp_path, offline, file_name, env):
+        setup = write_json(tmp_path / 'check_setup.json', {})
+        overlay = write_json(tmp_path / f'check_setup.{file_name}.json', {})
+        assert locate_check_setup_overlay(setup, env) == overlay
+
+    @pytest.mark.parametrize('env, first, second', [
+        ('data', 'check_setup.data.json', 'check_setup-data.json'),  # same alias, both forms
+        ('production', 'check_setup.smaht-production.json', 'check_setup.production.json'),  # two aliases
+    ])
+    def test_two_different_overlays_is_an_error(self, tmp_path, offline, env, first, second):
+        setup = write_json(tmp_path / 'check_setup.json', {})
+        one = write_json(tmp_path / first, {})
+        two = write_json(tmp_path / second, {})
+        with pytest.raises(BadCheckSetup) as exc:
+            locate_check_setup_overlay(setup, env)
+        assert one in str(exc.value) and two in str(exc.value)
+
+    def test_same_file_under_two_aliases_is_not_an_error(self, tmp_path, offline):
+        setup = write_json(tmp_path / 'check_setup.json', {})
+        overlay = write_json(tmp_path / 'check_setup.smaht-production.json', {})
+        os.symlink(overlay, tmp_path / 'check_setup.production.json')
+        assert locate_check_setup_overlay(setup, 'production') in (
+            overlay, str(tmp_path / 'check_setup.production.json'))
+        assert locate_check_setup_overlay(setup, 'smaht-production') == overlay
+
+    def test_overlay_for_another_env_is_ignored(self, tmp_path, offline):
+        setup = write_json(tmp_path / 'check_setup.json', {})
+        write_json(tmp_path / 'check_setup.staging.json', {})
+        assert locate_check_setup_overlay(setup, 'data') is None
 
     def test_bare_env_name_is_not_an_overlay(self, tmp_path, offline):
         setup = write_json(tmp_path / 'check_setup.json', {'check_a': entry('base')})
@@ -120,32 +166,37 @@ class TestOverlayLookup:
         overlay = write_json(other / 'check_setup.data.json', {})
         assert locate_check_setup_overlay(setup, 'data', str(other)) == overlay
 
-    def test_app_utils_locator_matches(self, tmp_path):
+    @pytest.mark.parametrize('overlay_dir_env', [None, ''])
+    def test_app_utils_locator_matches(self, tmp_path, aliases, monkeypatch, overlay_dir_env):
+        # Both entry points share one lookup; an unset or empty FOURSIGHT_CHECK_SETUP_OVERLAY_DIR
+        # means the setup file's own directory (not the current working directory).
         setup = write_json(tmp_path / 'check_setup.json', {})
         write_json(tmp_path / 'data.json', {})
-        with mock.patch('dcicutils.env_utils.infer_foursight_from_env', side_effect=lambda envname: canonical(envname)):
-            with mock.patch.dict(os.environ):
-                os.environ.pop('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', None)
-                locate = AppUtilsCore._locate_check_setup_overlay_file
-                assert locate(None, setup, 'fourfront-data') is None
-                overlay = write_json(tmp_path / 'check_setup-data.json', {})
-                assert locate(None, setup, 'fourfront-data') == overlay
+        elsewhere = tmp_path / 'cwd'
+        elsewhere.mkdir()
+        write_json(elsewhere / 'check_setup.data.json', {'wrong': 'directory'})
+        monkeypatch.chdir(elsewhere)
+        if overlay_dir_env is None:
+            monkeypatch.delenv('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', raising=False)
+        else:
+            monkeypatch.setenv('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', overlay_dir_env)
+        locate = AppUtilsCore._locate_check_setup_overlay_file
+        assert locate(None, setup, 'fourfront-data') is None
+        overlay = write_json(tmp_path / 'check_setup-data.json', {})
+        assert locate(None, setup, 'fourfront-data') == overlay
+        overlay_dir = os.environ.get('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR')
+        assert locate_check_setup_overlay(setup, 'fourfront-data', overlay_dir) == overlay
 
     def test_no_overlay_files_skips_env_resolution(self, tmp_path):
-        # Regression: env canonicalization may load env config from S3 and fail (e.g. in the
+        # Regression: resolving env aliases may load env config from S3 and fail (e.g. in the
         # simulated test env); with no overlay file present it must not be attempted at all.
         setup = write_json(tmp_path / 'check_setup.json', {'check_a': entry('base')})
         write_json(tmp_path / 'data.json', {})
         (tmp_path / 'check_setup.data.json').write_text('')
 
-        def resolve(envname):
-            if envname == 'fourfront-data':  # only the overlay lookup resolves the handler env
-                raise RuntimeError('env resolution attempted')
-            return canonical(envname)
-
-        boom = mock.Mock(side_effect=resolve)
-        with mock.patch.object(check_utils, 'infer_foursight_from_env', boom), \
-                mock.patch('dcicutils.env_utils.infer_foursight_from_env', boom), \
+        boom = mock.Mock(side_effect=RuntimeError('env alias resolution attempted'))
+        with mock.patch.object(check_utils, 'check_setup_overlay_env_names', boom), \
+                mock.patch.object(check_utils, 'infer_foursight_from_env', side_effect=canonical), \
                 mock.patch.dict(os.environ):
             os.environ.pop('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', None)
             assert locate_check_setup_overlay(setup, 'fourfront-data') is None
@@ -155,7 +206,17 @@ class TestOverlayLookup:
                 handler = CheckHandler(PREFIX, check_setup_file=setup, env='fourfront-data',
                                        strict_environment=False)
             assert 'check_a' in handler.CHECK_SETUP
-        assert mock.call(envname='fourfront-data') not in boom.call_args_list
+        assert not boom.called
+
+    def test_env_names_are_given_full_short_public_without_duplicates(self):
+        with mock.patch.object(check_utils, 'full_env_name', return_value='smaht-production'), \
+                mock.patch.object(check_utils, 'short_env_name', return_value='production'), \
+                mock.patch.object(check_utils, 'public_env_name', return_value='data'):
+            assert check_utils.check_setup_overlay_env_names('data') == ['data', 'smaht-production', 'production']
+        with mock.patch.object(check_utils, 'full_env_name', return_value='smaht-wolf'), \
+                mock.patch.object(check_utils, 'short_env_name', return_value='wolf'), \
+                mock.patch.object(check_utils, 'public_env_name', return_value=None):
+            assert check_utils.check_setup_overlay_env_names('smaht-wolf') == ['smaht-wolf', 'wolf']
 
 
 class TestCheckHandlerOverlays:

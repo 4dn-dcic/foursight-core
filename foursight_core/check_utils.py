@@ -6,7 +6,7 @@ import logging
 import os
 from typing import Callable, Optional
 from dcicutils.env_base import EnvBase
-from dcicutils.env_utils import infer_foursight_from_env
+from dcicutils.env_utils import full_env_name, infer_foursight_from_env, public_env_name, short_env_name
 from dcicutils.misc_utils import json_leaf_subst
 from foursight_core.check_schema import CheckSchema
 from foursight_core.exceptions import BadCheckSetup
@@ -33,15 +33,10 @@ def merge_check_setup_patch(document, patch):
     return result
 
 
-# Public aliases make the patch operation convenient for callers and tests.
-merge_patch = merge_check_setup_patch
-apply_merge_patch = merge_check_setup_patch
-
-
 def has_check_setup_overlay_candidates(directory, stem, extension):
     """True if ``directory`` holds any non-empty ``<stem>.<x><ext>`` or ``<stem>-<x><ext>`` file.
 
-    Used to skip canonical env resolution (which may load the env config from S3) when
+    Used to skip env alias resolution (which may load the env config from S3) when
     no overlay could possibly match.
     """
     try:
@@ -57,14 +52,31 @@ def has_check_setup_overlay_candidates(directory, stem, extension):
     return False
 
 
-def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
-    """Return the first non-empty canonical environment overlay, if present.
+def check_setup_overlay_env_names(env):
+    """Return the names an overlay file for ``env`` may use, without duplicates.
 
-    For a setup file ``<stem><ext>`` (e.g. ``check_setup.json``) and an env whose canonical
-    Foursight name is ``<env>``, looks for ``<stem>.<env><ext>`` then ``<stem>-<env><ext>`` in
-    ``overlay_dir`` (default: the setup file's directory; ``CheckHandler`` passes
-    ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``). The overlay is applied as an RFC 7396 merge patch
-    (see ``merge_check_setup_patch``): ``null`` deletes a key, arrays and scalars replace.
+    These are the name as given, then its full, short and public names, so an overlay can be
+    named with whichever alias is most natural (e.g. ``smaht-wolf`` or ``wolf``; ``data`` or
+    ``smaht-production``). Resolving the aliases may load the env config from S3.
+    """
+    names = []
+    for name in (env, full_env_name(env), short_env_name(env), public_env_name(env)):
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
+    """Return the environment overlay file for the given setup file and env, if there is one.
+
+    For a setup file ``<stem><ext>`` (e.g. ``check_setup.json``), looks in ``overlay_dir``
+    (default, also used when empty: the setup file's directory; callers pass
+    ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``) for non-empty files named ``<stem>.<name><ext>`` or
+    ``<stem>-<name><ext>``, where ``<name>`` is any alias of ``env`` (see
+    ``check_setup_overlay_env_names``). More than one distinct matching file is an error
+    (``BadCheckSetup``), since it would be ambiguous which applies. The overlay is applied as an
+    RFC 7396 merge patch (see ``merge_check_setup_patch``): ``null`` deletes a key, arrays and
+    scalars replace.
     """
     if not check_setup_file or not env:
         return None
@@ -72,14 +84,16 @@ def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
     stem, extension = os.path.splitext(os.path.basename(check_setup_file))
     if not has_check_setup_overlay_candidates(directory, stem, extension):
         return None
-    canonical_env = infer_foursight_from_env(envname=env)
-    candidates = (f'{stem}.{canonical_env}{extension}',
-                  f'{stem}-{canonical_env}{extension}')
-    for name in candidates:
-        path = os.path.join(directory, name)
-        if os.path.isfile(path) and os.stat(path).st_size > 0:
-            return path
-    return None
+    matches = {}  # realpath -> first path found for it, in lookup order
+    for name in check_setup_overlay_env_names(env):
+        for candidate in (f'{stem}.{name}{extension}', f'{stem}-{name}{extension}'):
+            path = os.path.join(directory, candidate)
+            if os.path.isfile(path) and os.stat(path).st_size > 0:
+                matches.setdefault(os.path.realpath(path), path)
+    if len(matches) > 1:
+        raise BadCheckSetup(f'More than one check setup overlay matches environment "{env}":'
+                            f' {", ".join(matches.values())}. Keep only one.')
+    return next(iter(matches.values()), None)
 
 
 class CheckHandler(object):
@@ -224,9 +238,10 @@ class CheckHandler(object):
             check_setup_json = json_leaf_subst(check_setup_json, {ENV_NAME_MARKER: env})
         return check_setup_json
 
-    def validate_check_names(self, check_setup):
+    def validate_check_names(self, check_setup, found_checks=None):
         """Validate only check names, without contacting the environment service."""
-        found_checks = self.locate_defined_checks()
+        if found_checks is None:
+            found_checks = self.locate_defined_checks()
         for check_name in check_setup:
             if check_name not in found_checks:
                 raise BadCheckSetup(f'Check with name {check_name} was in check_setup.json'
@@ -237,7 +252,7 @@ class CheckHandler(object):
         """Return raw (unmerged) or effective (overlay-applied) setup data."""
         return copy.deepcopy(self.CHECK_SETUP_RAW if raw else self.CHECK_SETUP_EFFECTIVE)
 
-    def validate_check_setup(self, check_setup, strict_environment=True, source=None):
+    def validate_check_setup(self, check_setup, strict_environment=True):
         """
         Go through the check_setup json that was read in and make sure everything
         is properly formatted. Since scheduled kwargs and dependencies are
@@ -251,10 +266,8 @@ class CheckHandler(object):
         true are schedule environment names checked against the environment service.
         """
         found_checks = self.locate_defined_checks()
+        self.validate_check_names(check_setup, found_checks)
         for check_name in check_setup:
-            if check_name not in found_checks:
-                raise BadCheckSetup(f'Check with name {check_name} was in check_setup.json'
-                                    f' but does not have a proper check function defined.')
             if not isinstance(check_setup[check_name], dict):
                 raise BadCheckSetup(f'Entry for "{check_name}" in check_setup.json must be a dictionary.')
             # these fields are required

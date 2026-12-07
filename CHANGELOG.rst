@@ -12,15 +12,20 @@ Change Log
 * Added optional per-environment check-setup overlays: ``check_setup.<env>.json`` (or
   ``check_setup-<env>.json``) beside the base setup file, or in
   ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``, is applied as an RFC 7396 JSON merge patch
-  (``null`` deletes a key; arrays and scalars replace; inputs are not mutated). The
-  environment name is canonicalized before lookup. See ``locate_check_setup_overlay`` and
+  (``null`` deletes a key; arrays and scalars replace; inputs are not mutated). ``<env>`` may
+  be any of the environment's names: as given, full, short or public (e.g. ``smaht-wolf`` or
+  ``wolf``). More than one distinct matching overlay file is a ``BadCheckSetup`` error. An
+  empty ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR`` means the setup file's directory. See
+  ``locate_check_setup_overlay``, ``check_setup_overlay_env_names`` and
   ``merge_check_setup_patch`` in ``check_utils.py``.
 * ``CheckHandler.CHECK_SETUP`` is the effective (overlay-applied, validated) setup;
   ``CHECK_SETUP_RAW`` holds the base file contents and ``get_check_setup(raw=...)`` returns a
   copy of either. Setup errors now name their source file(s).
 * Added ``CheckHandler(strict_environment=...)`` (default ``True``) and
-  ``validate_check_names`` so check-name/schema validation can run offline without the
-  environment service. Schedule dependencies are validated against the setup being validated.
+  ``validate_check_names`` so check-name/schema validation can skip the per-environment
+  existence check. This is not fully offline: constructing ``CheckHandler`` and resolving
+  environment names still read the global env bucket configuration. Schedule dependencies are
+  validated against the setup being validated.
 * React API: ``Checks.from_check_handler``; ``get_checks_raw`` returns the effective setup and
   the new ``get_checks_base`` returns the pre-overlay setup.
 

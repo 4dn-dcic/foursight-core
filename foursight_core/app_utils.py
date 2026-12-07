@@ -41,7 +41,7 @@ from dcicutils.secrets_utils import (get_identity_name, get_identity_secrets)
 from dcicutils.redis_tools import RedisSessionToken, RedisException, SESSION_TOKEN_COOKIE
 from .app import app
 from .boto_sqs import boto_sqs_client
-from .check_utils import CheckHandler
+from .check_utils import CheckHandler, locate_check_setup_overlay
 from .deploy import Deploy
 from .environment import Environment
 from .fs_connection import FSConnection
@@ -2023,30 +2023,12 @@ class AppUtilsCore(ReactApi, Routes):
         return self._locate_config_file(AppUtilsCore.CHECK_SETUP_FILE_NAME)
 
     def _locate_check_setup_overlay_file(self, setup_file: Optional[str], env: Optional[str]) -> Optional[str]:
-        """Find an optional environment overlay beside the selected setup file.
+        """Find the optional environment overlay for the selected setup file.
 
-        Environment aliases are normalized before lookup, so an overlay has one
-        canonical name regardless of how ENV_NAME was supplied.
+        Delegates to ``check_utils.locate_check_setup_overlay`` (naming and alias rules are there);
+        an empty FOURSIGHT_CHECK_SETUP_OVERLAY_DIR means the setup file's own directory.
         """
-        if not setup_file or not env:
-            return None
-        from dcicutils.env_utils import infer_foursight_from_env
-        from .check_utils import has_check_setup_overlay_candidates
-        setup_dir = os.path.dirname(setup_file)
-        stem, extension = os.path.splitext(os.path.basename(setup_file))
-        overlay_dir = os.environ.get('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', setup_dir)
-        if not has_check_setup_overlay_candidates(overlay_dir, stem, extension):
-            # Avoid canonical env resolution (may hit S3) when no overlay can match.
-            return None
-        canonical_env = infer_foursight_from_env(envname=env)
-        candidates = (
-            os.path.join(overlay_dir, f'{stem}.{canonical_env}{extension}'),
-            os.path.join(overlay_dir, f'{stem}-{canonical_env}{extension}'),
-        )
-        for candidate in candidates:
-            if os.path.isfile(candidate) and os.stat(candidate).st_size > 0:
-                return candidate
-        return None
+        return locate_check_setup_overlay(setup_file, env, os.environ.get('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR') or None)
 
     def _locate_config_file(self, file_name: str) -> Optional[str]:
         """
