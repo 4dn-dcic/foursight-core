@@ -2031,10 +2031,14 @@ class AppUtilsCore(ReactApi, Routes):
         if not setup_file or not env:
             return None
         from dcicutils.env_utils import infer_foursight_from_env
-        canonical_env = infer_foursight_from_env(envname=env)
+        from .check_utils import has_check_setup_overlay_candidates
         setup_dir = os.path.dirname(setup_file)
         stem, extension = os.path.splitext(os.path.basename(setup_file))
         overlay_dir = os.environ.get('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', setup_dir)
+        if not has_check_setup_overlay_candidates(overlay_dir, stem, extension):
+            # Avoid canonical env resolution (may hit S3) when no overlay can match.
+            return None
+        canonical_env = infer_foursight_from_env(envname=env)
         candidates = (
             os.path.join(overlay_dir, f'{stem}.{canonical_env}{extension}'),
             os.path.join(overlay_dir, f'{stem}-{canonical_env}{extension}'),

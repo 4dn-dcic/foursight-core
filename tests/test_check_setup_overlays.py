@@ -131,6 +131,32 @@ class TestOverlayLookup:
                 overlay = write_json(tmp_path / 'check_setup-data.json', {})
                 assert locate(None, setup, 'fourfront-data') == overlay
 
+    def test_no_overlay_files_skips_env_resolution(self, tmp_path):
+        # Regression: env canonicalization may load env config from S3 and fail (e.g. in the
+        # simulated test env); with no overlay file present it must not be attempted at all.
+        setup = write_json(tmp_path / 'check_setup.json', {'check_a': entry('base')})
+        write_json(tmp_path / 'data.json', {})
+        (tmp_path / 'check_setup.data.json').write_text('')
+
+        def resolve(envname):
+            if envname == 'fourfront-data':  # only the overlay lookup resolves the handler env
+                raise RuntimeError('env resolution attempted')
+            return canonical(envname)
+
+        boom = mock.Mock(side_effect=resolve)
+        with mock.patch.object(check_utils, 'infer_foursight_from_env', boom), \
+                mock.patch('dcicutils.env_utils.infer_foursight_from_env', boom), \
+                mock.patch.dict(os.environ):
+            os.environ.pop('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR', None)
+            assert locate_check_setup_overlay(setup, 'fourfront-data') is None
+            assert AppUtilsCore._locate_check_setup_overlay_file(None, setup, 'fourfront-data') is None
+            with mock.patch.object(EnvUtils, 'FOURSIGHT_BUCKET_PREFIX', PREFIX), \
+                    mock.patch.object(CheckHandler, 'locate_defined_checks', return_value=dict(KNOWN_CHECKS)):
+                handler = CheckHandler(PREFIX, check_setup_file=setup, env='fourfront-data',
+                                       strict_environment=False)
+            assert 'check_a' in handler.CHECK_SETUP
+        assert mock.call(envname='fourfront-data') not in boom.call_args_list
+
 
 class TestCheckHandlerOverlays:
 

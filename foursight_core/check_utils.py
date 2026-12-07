@@ -38,6 +38,25 @@ merge_patch = merge_check_setup_patch
 apply_merge_patch = merge_check_setup_patch
 
 
+def has_check_setup_overlay_candidates(directory, stem, extension):
+    """True if ``directory`` holds any non-empty ``<stem>.<x><ext>`` or ``<stem>-<x><ext>`` file.
+
+    Used to skip canonical env resolution (which may load the env config from S3) when
+    no overlay could possibly match.
+    """
+    try:
+        names = os.listdir(directory or '.')
+    except OSError:
+        return False
+    for name in names:
+        if (name.endswith(extension) and len(name) > len(stem) + 1 + len(extension)
+                and name.startswith((f'{stem}.', f'{stem}-'))):
+            path = os.path.join(directory or '.', name)
+            if os.path.isfile(path) and os.stat(path).st_size > 0:
+                return True
+    return False
+
+
 def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
     """Return the first non-empty canonical environment overlay, if present.
 
@@ -49,9 +68,11 @@ def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
     """
     if not check_setup_file or not env:
         return None
-    canonical_env = infer_foursight_from_env(envname=env)
     directory = overlay_dir or os.path.dirname(check_setup_file)
     stem, extension = os.path.splitext(os.path.basename(check_setup_file))
+    if not has_check_setup_overlay_candidates(directory, stem, extension):
+        return None
+    canonical_env = infer_foursight_from_env(envname=env)
     candidates = (f'{stem}.{canonical_env}{extension}',
                   f'{stem}-{canonical_env}{extension}')
     for name in candidates:
