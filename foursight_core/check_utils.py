@@ -277,7 +277,14 @@ class CheckHandler(object):
                         else:
                             # confirm all dependencies are legitimate check names
                             for dep_id in env_detail['dependencies']:
-                                if dep_id not in self.get_checks_within_schedule(sched_name):
+                                # Check against the setup being validated (base + overlay), since
+                                # self.CHECK_SETUP is not yet assigned during __init__.
+                                checks_in_schedule = [
+                                    name for name, detail in check_setup.items()
+                                    if isinstance(detail, dict) and isinstance(detail.get('schedule'), dict)
+                                    and sched_name in detail['schedule']
+                                ]
+                                if dep_id not in checks_in_schedule:
                                     raise BadCheckSetup(f'Environment "{env_name}" in schedule "{sched_name}"'
                                                         f' for "{check_name}" in check_setup.json'
                                                         f' must has a dependency "{dep_id}" that'

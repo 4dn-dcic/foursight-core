@@ -184,6 +184,26 @@ class TestCheckHandlerOverlays:
             CheckHandler(PREFIX, check_setup_file=setup, env='data', strict_environment=False)
         assert f'(source: {setup})' in str(exc.value)
 
+    def test_dependencies_validated_against_merged_setup(self, tmp_path, offline):
+        # Regression: validating dependencies used to read self.CHECK_SETUP before it was assigned.
+        setup = write_json(tmp_path / 'check_setup.json', {'check_a': entry('A')})
+        write_json(tmp_path / 'check_setup.data.json', {
+            'check_b': {'title': 'B', 'group': 'g',
+                        'schedule': {'morning': {'data': {'dependencies': ['check_a']}}}}})
+        handler = CheckHandler(PREFIX, check_setup_file=setup, env='data', strict_environment=False)
+        assert handler.CHECK_SETUP['check_b']['schedule']['morning']['data']['dependencies'] == ['check_a']
+        assert handler.get_checks_within_schedule('morning') == ['check_a', 'check_b']
+
+    def test_dependency_removed_by_overlay_is_rejected(self, tmp_path, offline):
+        base = {'check_a': entry('A'),
+                'check_b': {'title': 'B', 'group': 'g',
+                            'schedule': {'morning': {'data': {'dependencies': ['check_a']}}}}}
+        setup = write_json(tmp_path / 'check_setup.json', base)
+        write_json(tmp_path / 'check_setup.data.json', {'check_a': None})
+        with pytest.raises(BadCheckSetup) as exc:
+            CheckHandler(PREFIX, check_setup_file=setup, env='data', strict_environment=False)
+        assert 'dependency "check_a"' in str(exc.value)
+
     def test_malformed_overlay_names_file(self, tmp_path, offline):
         setup = write_json(tmp_path / 'check_setup.json', {'check_a': entry('A')})
         overlay = tmp_path / 'check_setup.data.json'
