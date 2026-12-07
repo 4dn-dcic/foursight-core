@@ -76,9 +76,7 @@ class ReactApi(ReactApiBase, ReactRoutes):
     def __init__(self):
         super(ReactApi, self).__init__()
         self._react_ui = ReactUi(self)
-        check_handler = app.core.check_handler
-        self._checks = Checks(getattr(check_handler, 'CHECK_SETUP_EFFECTIVE', check_handler.CHECK_SETUP), self._envs,
-                              raw_check_setup=getattr(check_handler, 'CHECK_SETUP_RAW', check_handler.CHECK_SETUP))
+        self._checks = Checks.from_check_handler(app.core.check_handler, self._envs)
         self._accounts_file_name = "known_accounts"
 
     @staticmethod

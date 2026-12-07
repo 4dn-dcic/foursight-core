@@ -226,18 +226,24 @@ class TestValidationModes:
 
 class TestConsumers:
 
-    def test_checks_keeps_raw_and_effective_separate(self):
-        effective = {'check_a': {'title': 'A2'}}
-        raw = {'check_a': {'title': 'A'}, 'check_b': {'title': 'B'}}
-        checks = Checks(effective, envs=None, raw_check_setup=raw)
-        assert checks._check_setup_raw is raw
-        assert checks._check_setup == effective
-        assert checks._check_setup is not effective
+    def test_checks_raw_is_effective_setup_with_overlay(self, tmp_path, offline):
+        base = {'check_a': entry('A'), 'check_b': entry('B')}
+        setup = write_json(tmp_path / 'check_setup.json', base)
+        write_json(tmp_path / 'check_setup.data.json', {'check_a': {'title': 'A2'}, 'check_b': None})
+        handler = CheckHandler(PREFIX, check_setup_file=setup, env='data', strict_environment=False)
+        checks = Checks.from_check_handler(handler, envs=None)
+        raw = checks.get_checks_raw()
+        assert raw == handler.CHECK_SETUP
+        assert set(raw) == {'check_a'}
+        assert raw['check_a']['title'] == 'A2'
+        assert raw['check_a']['schedule']['morning']['data'] == {'kwargs': {'primary': True}, 'dependencies': []}
+        assert checks.get_checks_base() == base
 
-    def test_checks_defaults_raw_to_effective(self):
+    def test_checks_without_base_defaults_to_effective(self):
         setup = {'check_a': {'title': 'A'}}
         checks = Checks(setup, envs=None)
-        assert checks._check_setup_raw is setup
+        assert checks.get_checks_raw() == setup
+        assert checks.get_checks_base() == setup
 
 
 class TestPackaging:
