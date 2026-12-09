@@ -1,7 +1,6 @@
 import hashlib
 import importlib
 import json
-import logging
 import os
 import sys
 import pytest
@@ -10,6 +9,7 @@ from unittest import mock
 from dcicutils.env_utils import EnvUtils
 
 from foursight_core import check_setup_resolver as resolver
+from foursight_core import app_utils as app_utils_module
 from foursight_core import check_utils
 from foursight_core.app_utils import AppUtilsCore
 from foursight_core.check_utils import CheckHandler
@@ -302,23 +302,24 @@ class TestCheckHandlerValidation:
 
 
 class TestMissingCheckSetupIsLoud:
+    # The module logger is patched directly: other tests reconfigure logging, so caplog is unreliable
+    # in the full suite.
 
-    def test_core_placeholder_logs_error(self, caplog):
+    def test_core_placeholder_logs_error(self):
         app = AppUtilsCore.__new__(AppUtilsCore)
         app.package_name = 'foursight_core'
-        with mock.patch.dict(os.environ):
+        with mock.patch.dict(os.environ), mock.patch.object(app_utils_module.logger, 'error') as error:
             os.environ.pop('FOURSIGHT_CHECK_SETUP_DIR', None)
-            with caplog.at_level(logging.ERROR):
-                located = app._locate_check_setup_file()
+            located = app._locate_check_setup_file()
         assert located == os.path.join(os.path.dirname(check_utils.__file__), 'check_setup.json')
-        assert 'Foursight will have no checks' in caplog.text
+        assert error.called and 'Foursight will have no checks' in error.call_args.args[0]
 
-    def test_app_check_setup_does_not_log_error(self, tmp_path, caplog):
+    def test_app_check_setup_does_not_log_error(self, tmp_path):
         app = AppUtilsCore.__new__(AppUtilsCore)
         app.package_name = 'foursight_core'
         write_json(tmp_path / 'check_setup.json', {'check_a': entry('A')})
-        with mock.patch.dict(os.environ, {'FOURSIGHT_CHECK_SETUP_DIR': str(tmp_path)}):
-            with caplog.at_level(logging.ERROR):
-                located = app._locate_check_setup_file()
+        with mock.patch.dict(os.environ, {'FOURSIGHT_CHECK_SETUP_DIR': str(tmp_path)}), \
+                mock.patch.object(app_utils_module.logger, 'error') as error:
+            located = app._locate_check_setup_file()
         assert located == str(tmp_path / 'check_setup.json')
-        assert 'no checks' not in caplog.text
+        assert not error.called
