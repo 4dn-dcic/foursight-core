@@ -129,13 +129,17 @@ def validate_check_setup_file(package: str, path: str, check_envs: bool = False,
     """
     from .check_utils import CheckHandler  # deferred: importing check_utils pulls in boto3/dcicutils
     load_check_setup_file(path)
-    prefix = foursight_prefix or package
     if not check_envs:
+        # Offline, no Environment is built, so the prefix is only a label.
+        prefix = foursight_prefix or package
         return CheckHandler(prefix, package, path, env=None, strict_environment=False).CHECK_SETUP
     from dcicutils.env_utils import EnvUtils
     from dcicutils.secrets_utils import assumed_identity
+    from .environment import get_foursight_bucket_prefix
     with assumed_identity(identity_name=identity or os.environ.get('IDENTITY'), require_identity=True):
         EnvUtils.init()
+        # Use the account's declared prefix, so Environment doesn't log a mismatch.
+        prefix = foursight_prefix or get_foursight_bucket_prefix()
         return CheckHandler(prefix, package, path, env=None, strict_environment=True).CHECK_SETUP
 
 
