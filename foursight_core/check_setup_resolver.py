@@ -123,18 +123,24 @@ def validate_check_setup_file(package: str, path: str, check_envs: bool = False,
 
     Without check_envs, structure, check names and dependencies are checked with no env configuration
     or env-service calls. Checking names imports the app's check modules, and some apps' modules need
-    AWS credentials just to import (e.g. foursight-smaht, through tibanna). With check_envs, schedule
+    AWS credentials and GLOBAL_ENV_BUCKET just to import (e.g. foursight-smaht, through tibanna); if
+    GLOBAL_ENV_BUCKET isn't set and an identity is available, the identity's settings are loaded for
+    the import. With check_envs, schedule
     env names are also checked against the account's global env bucket, which needs AWS credentials
     and a Foursight identity (the identity argument or IDENTITY).
     """
     from .check_utils import CheckHandler  # deferred: importing check_utils pulls in boto3/dcicutils
     load_check_setup_file(path)
-    if not check_envs:
-        # Offline, no Environment is built, so the prefix is only a label.
-        prefix = foursight_prefix or package
-        return CheckHandler(prefix, package, path, env=None, strict_environment=False).CHECK_SETUP
-    from dcicutils.env_utils import EnvUtils
     from dcicutils.secrets_utils import assumed_identity
+    if not check_envs:
+        # Offline, no Environment is built, so the prefix is only a label. Some apps' check modules read
+        # the identity's settings at import (foursight-smaht, through tibanna, needs GLOBAL_ENV_BUCKET), so
+        # when an identity is available and GLOBAL_ENV_BUCKET isn't set, load them; otherwise this is a no-op.
+        prefix = foursight_prefix or package
+        identity = identity or os.environ.get('IDENTITY')
+        with assumed_identity(identity_name=identity, only_if=bool(identity), only_if_missing='GLOBAL_ENV_BUCKET'):
+            return CheckHandler(prefix, package, path, env=None, strict_environment=False).CHECK_SETUP
+    from dcicutils.env_utils import EnvUtils
     from .environment import get_foursight_bucket_prefix
     with assumed_identity(identity_name=identity or os.environ.get('IDENTITY'), require_identity=True):
         EnvUtils.init()

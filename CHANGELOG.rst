@@ -21,7 +21,9 @@ Change Log
   With ``strict_environment=False`` validation (structure, check names, dependencies) needs no env
   configuration: schedule env names are neither resolved nor checked against the global env bucket,
   and ``CheckHandler.environment`` is only created when needed. (Importing an app's check modules
-  may still need AWS credentials, e.g. foursight-smaht's, through tibanna.)
+  may still need AWS credentials and ``GLOBAL_ENV_BUCKET``, e.g. foursight-smaht's, through tibanna;
+  the resolver loads the identity's settings for that when ``IDENTITY`` is set and
+  ``GLOBAL_ENV_BUCKET`` isn't.)
   Setup errors now name their source file. ``validate_check_setup`` checks schedule dependencies
   against the setup passed to it instead of ``self.CHECK_SETUP``.
 * Locating foursight-core's own empty placeholder ``check_setup.json`` (no app check setup was

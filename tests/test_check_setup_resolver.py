@@ -46,7 +46,7 @@ def offline():
                               side_effect=AssertionError('env service contacted')), \
             mock.patch.object(Environment, 'is_valid_environment_name',
                               side_effect=AssertionError('env service contacted')):
-        for name in ('GLOBAL_ENV_BUCKET', 'GLOBAL_BUCKET_ENV'):
+        for name in ('GLOBAL_ENV_BUCKET', 'GLOBAL_BUCKET_ENV', 'IDENTITY'):
             os.environ.pop(name, None)
         yield
 
@@ -211,6 +211,31 @@ class TestResolve:
                                              identity='SomeIdentity', log=lambda _: None)
         assert 'is not an existing environment' in str(exc.value)
         assert assumed.call_args.kwargs['identity_name'] == 'SomeIdentity'
+
+    def test_offline_loads_identity_settings_for_check_import(self, app_package, tmp_path, offline, monkeypatch):
+        # Some apps' check modules (foursight-smaht via tibanna) need GLOBAL_ENV_BUCKET to import.
+        package, setups = app_package
+        write_json(setups / 'smaht-dev.json', {'check_a': entry('A')})
+        monkeypatch.setenv('IDENTITY', 'SomeIdentity')
+        seen = []
+
+        def locate():
+            seen.append(os.environ.get('GLOBAL_ENV_BUCKET'))
+            return dict(KNOWN_CHECKS)
+
+        with mock.patch('dcicutils.secrets_utils.get_identity_secrets',
+                        return_value={'GLOBAL_ENV_BUCKET': 'some-envs'}) as secrets, \
+                mock.patch.object(CheckHandler, 'locate_defined_checks', side_effect=locate):
+            resolver.resolve_check_setup(package, out_path=str(tmp_path / 'c.json'), log=lambda _: None)
+        assert secrets.call_args.kwargs['identity_name'] == 'SomeIdentity'
+        assert seen == ['some-envs'] and 'GLOBAL_ENV_BUCKET' not in os.environ
+
+    def test_offline_without_identity_loads_nothing(self, app_package, tmp_path, offline):
+        package, setups = app_package
+        write_json(setups / 'smaht-dev.json', {'check_a': entry('A')})
+        with mock.patch('dcicutils.secrets_utils.get_identity_secrets',
+                        side_effect=AssertionError('secrets read')):
+            resolver.resolve_check_setup(package, out_path=str(tmp_path / 'c.json'), log=lambda _: None)
 
     def test_output_path_required_unless_dry_run(self, app_package):
         package, _ = app_package
