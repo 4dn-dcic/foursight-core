@@ -22,7 +22,8 @@ class CheckHandler(object):
     """
     Class CheckHandler is a collection of utils related to checks
     """
-    def __init__(self, foursight_prefix, check_package_name='foursight_core', check_setup_file=None, env=None):
+    def __init__(self, foursight_prefix, check_package_name='foursight_core', check_setup_file=None, env=None,
+                 strict_environment=True):
         self.prefix = foursight_prefix
         self.check_package_name = check_package_name
         self.decorators = Decorators(foursight_prefix)
@@ -30,7 +31,7 @@ class CheckHandler(object):
         self.ActionResult = self.decorators.ActionResult
         self.CHECK_DECO = self.decorators.CHECK_DECO
         self.ACTION_DECO = self.decorators.ACTION_DECO
-        self.environment = Environment(self.prefix)
+        self._environment = None  # created on first use; only strict env-name validation needs it
 
         # read in the check_setup.json and parse it
         # NOTE: previously, we globbed for all possible paths - no reason to do this IMO, just check
@@ -46,11 +47,23 @@ class CheckHandler(object):
             self.CHECK_SETUP = json.load(jfile)
         logger.debug(f"foursight_core/CheckHandler: Loaded check_setup.json file: {check_setup_file} ...")
         logger.debug(self.CHECK_SETUP)
-        # Validate and finalize CHECK_SETUP
+        # Validate and finalize CHECK_SETUP. Check-name and schema validation is offline; schedule
+        # environment names are checked against the environment service unless strict_environment is False.
         logger.debug(f"foursight_core/CheckHandler: Validating check_setup.json file: {check_setup_file}")
         self.CHECK_SETUP = self.expand_check_setup(self.CHECK_SETUP, env)
-        self.CHECK_SETUP = self.validate_check_setup(self.CHECK_SETUP)
+        try:
+            self.CHECK_SETUP = self.validate_check_setup(self.CHECK_SETUP, strict_environment=strict_environment)
+        except BadCheckSetup as e:
+            raise BadCheckSetup(f'{e} (source: {check_setup_file})') from e
         logger.debug(f"foursight_core/CheckHandler: Done validating check_setup.json file: {check_setup_file}")
+
+    @property
+    def environment(self):
+        # Created lazily because constructing it needs the declared foursight bucket prefix (i.e. the
+        # global env configuration), which offline validation (strict_environment=False) must not need.
+        if self._environment is None:
+            self._environment = Environment(self.prefix)
+        return self._environment
 
     def get_module_names(self):
         """ Pulls checks from both the pass check_package_name and foursight_core itself (if they differ) """
@@ -142,7 +155,17 @@ class CheckHandler(object):
             check_setup_json = json_leaf_subst(check_setup_json, {ENV_NAME_MARKER: env})
         return check_setup_json
 
-    def validate_check_setup(self, check_setup):
+    def validate_check_names(self, check_setup, found_checks=None):
+        """Validate only check names, without contacting the environment service."""
+        if found_checks is None:
+            found_checks = self.locate_defined_checks()
+        for check_name in check_setup:
+            if check_name not in found_checks:
+                raise BadCheckSetup(f'Check with name {check_name} was in check_setup.json'
+                                    f' but does not have a proper check function defined.')
+        return check_setup
+
+    def validate_check_setup(self, check_setup, strict_environment=True):
         """
         Go through the check_setup json that was read in and make sure everything
         is properly formatted. Since scheduled kwargs and dependencies are
@@ -151,12 +174,13 @@ class CheckHandler(object):
         Also takes care of ensuring that multiple checks were not written with the
         same name and adds check module information to the check setup. Accordingly,
         verifies that each check in the check_setup is a real check.
+
+        Check-name and schema validation is offline. Only when strict_environment is
+        true are schedule environment names checked against the environment service.
         """
         found_checks = self.locate_defined_checks()
+        self.validate_check_names(check_setup, found_checks)
         for check_name in check_setup:
-            if check_name not in found_checks:
-                raise BadCheckSetup(f'Check with name {check_name} was in check_setup.json'
-                                    f' but does not have a proper check function defined.')
             if not isinstance(check_setup[check_name], dict):
                 raise BadCheckSetup(f'Entry for "{check_name}" in check_setup.json must be a dictionary.')
             # these fields are required
@@ -181,8 +205,12 @@ class CheckHandler(object):
                     raise BadCheckSetup(f'Schedule "{sched_name}" for "{check_name}" in check_setup.json'
                                         f' must have a dictionary value.')
                 for env_name, env_detail in schedule.items():
-                    env_name = infer_foursight_from_env(envname=env_name)
-                    if not self.environment.is_valid_environment_name(env_name, or_all=True, strict=True):
+                    # Resolving and checking env names reads the global env bucket, so it is skipped
+                    # entirely (not just the existence check) when strict_environment is False.
+                    if strict_environment:
+                        env_name = infer_foursight_from_env(envname=env_name)
+                    if strict_environment and not self.environment.is_valid_environment_name(
+                            env_name, or_all=True, strict=True):
                         raise BadCheckSetup(f'Environment "{env_name}" in schedule "{sched_name}" for "{check_name}"'
                                             f' in check_setup.json is not an existing environment.'
                                             f' Environments are defined in the global env bucket'
@@ -209,7 +237,14 @@ class CheckHandler(object):
                         else:
                             # confirm all dependencies are legitimate check names
                             for dep_id in env_detail['dependencies']:
-                                if dep_id not in self.get_checks_within_schedule(sched_name):
+                                # Check against the setup being validated (which may not be
+                                # self.CHECK_SETUP), so any setup can be validated on its own.
+                                checks_in_schedule = [
+                                    name for name, detail in check_setup.items()
+                                    if isinstance(detail, dict) and isinstance(detail.get('schedule'), dict)
+                                    and sched_name in detail['schedule']
+                                ]
+                                if dep_id not in checks_in_schedule:
                                     raise BadCheckSetup(f'Environment "{env_name}" in schedule "{sched_name}"'
                                                         f' for "{check_name}" in check_setup.json'
                                                         f' must has a dependency "{dep_id}" that'

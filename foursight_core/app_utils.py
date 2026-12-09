@@ -2017,7 +2017,14 @@ class AppUtilsCore(ReactApi, Routes):
         return set(complete)
 
     def _locate_check_setup_file(self) -> Optional[str]:
-        return self._locate_config_file(AppUtilsCore.CHECK_SETUP_FILE_NAME)
+        check_setup_file = self._locate_config_file(AppUtilsCore.CHECK_SETUP_FILE_NAME)
+        core_placeholder = os.path.join(os.path.dirname(__file__), AppUtilsCore.CHECK_SETUP_FILE_NAME)
+        if not check_setup_file or os.path.realpath(check_setup_file) == os.path.realpath(core_placeholder):
+            # No resolved check_setup.json was packaged (or set up for a local run), so this Foursight
+            # will have no checks. See foursight_core.check_setup_resolver.
+            logger.error(f"No application check_setup.json was found; using {check_setup_file or 'nothing'}."
+                         f" Foursight will have no checks. Resolve one with foursight-resolve-check-setup.")
+        return check_setup_file
 
     def _locate_config_file(self, file_name: str) -> Optional[str]:
         """

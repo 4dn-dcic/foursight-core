@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "foursight-core"
-version = "5.10.5"
+version = "5.11.0"
 description = "Serverless Chalice Application for Monitoring"
 authors = ["4DN-DCIC Team <support@4dnucleome.org>"]
 license = "MIT"
@@ -51,6 +51,7 @@ pytest-redis = "^3.0.2"
 
 [tool.poetry.scripts]
 publish-to-pypi = "dcicutils.scripts.publish_to_pypi:main"
+foursight-resolve-check-setup = "foursight_core.check_setup_resolver:main"
 
 [build-system]
 requires = ["poetry_core>=1.0.0"]
