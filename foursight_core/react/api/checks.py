@@ -15,33 +15,16 @@ logger = logging.getLogger(__name__)
 
 class Checks:
 
-    def __init__(self, check_setup, envs: Envs, base_check_setup=None):
+    def __init__(self, check_setup, envs: Envs):
         self._check_setup_raw = check_setup
-        self._check_setup_base = base_check_setup if base_check_setup is not None else check_setup
         self._check_setup = copy.deepcopy(check_setup)
         self._envs = envs
 
-    @classmethod
-    def from_check_handler(cls, check_handler, envs: Envs) -> 'Checks':
-        """
-        Builds a Checks from the given CheckHandler, using its effective (overlay-applied and
-        validated) setup, and retaining its base (pre-overlay) setup separately.
-        """
-        return cls(check_handler.CHECK_SETUP, envs,
-                   base_check_setup=getattr(check_handler, 'CHECK_SETUP_RAW', None))
-
     def get_checks_raw(self) -> dict:
         """
-        Returns the effective, validated check setup, i.e. as actually used by this Foursight,
-        before any UI annotation.
+        Returns a dictionary containing the pristine, original check_setup.json file contents.
         """
         return self._check_setup_raw
-
-    def get_checks_base(self) -> dict:
-        """
-        Returns the base check_setup.json contents, before any environment overlay is applied.
-        """
-        return self._check_setup_base
 
     @function_cache
     def _get_checks(self) -> dict:

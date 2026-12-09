@@ -18,10 +18,11 @@ newer React UI/API.
   `AppUtils`) and instantiate it via `AppUtilsCore.singleton(...)` (`app_utils.py:2105`). A local
   `AppUtils(AppUtilsCore)` alias exists for backward-compatible imports.
 - `foursight_core/check_setup.json` is `{}` here on purpose — the real check-setup file is supplied
-  by the downstream app and located at runtime (see `CheckHandler`, `check_utils.py`). An optional
-  per-environment overlay beside it (`check_setup.<env>.json` / `check_setup-<env>.json`, any env alias;
-  two distinct matches is an error) is merge-patched in (naming/semantics: `locate_check_setup_overlay`);
-  `CHECK_SETUP` is the effective setup, `CHECK_SETUP_RAW` the pre-overlay base.
+  by the downstream app and located at runtime (see `CheckHandler`, `check_utils.py`); landing on this
+  placeholder logs an ERROR. Apps keep one tracked file per AWS account in `<app package>/check_setups/
+  <name>.json` (literal env names, no `<env-name>`); `check_setup_resolver.py` (console script
+  `foursight-resolve-check-setup`) validates the selected one (or an alternate file, for testing) and copies
+  it to the untracked `check_setup.json` a deployment or `chalice local` run uses, plus a `.meta.json` sidecar.
 - Root `app.py` is a **minimal packaging/test stub** (a bare Chalice app). Real route/app assembly
   lives in `foursight_core/app.py` (the shared Chalice `app` object with request helpers) plus
   `foursight_core/app_utils.py`.

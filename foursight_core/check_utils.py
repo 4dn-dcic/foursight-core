@@ -6,7 +6,7 @@ import logging
 import os
 from typing import Callable, Optional
 from dcicutils.env_base import EnvBase
-from dcicutils.env_utils import full_env_name, infer_foursight_from_env, public_env_name, short_env_name
+from dcicutils.env_utils import infer_foursight_from_env
 from dcicutils.misc_utils import json_leaf_subst
 from foursight_core.check_schema import CheckSchema
 from foursight_core.exceptions import BadCheckSetup
@@ -18,90 +18,12 @@ logging.basicConfig()
 logger = logging.getLogger(__name__)
 
 
-def merge_check_setup_patch(document, patch):
-    """Apply an RFC 7396 JSON merge patch without mutating either input."""
-    if not isinstance(patch, dict):
-        return copy.deepcopy(patch)
-    result = copy.deepcopy(document) if isinstance(document, dict) else {}
-    for key, value in patch.items():
-        if value is None:
-            result.pop(key, None)
-        elif isinstance(value, dict):
-            result[key] = merge_check_setup_patch(result.get(key), value)
-        else:
-            result[key] = copy.deepcopy(value)
-    return result
-
-
-def has_check_setup_overlay_candidates(directory, stem, extension):
-    """True if ``directory`` holds any non-empty ``<stem>.<x><ext>`` or ``<stem>-<x><ext>`` file.
-
-    Used to skip env alias resolution (which may load the env config from S3) when
-    no overlay could possibly match.
-    """
-    try:
-        names = os.listdir(directory or '.')
-    except OSError:
-        return False
-    for name in names:
-        if (name.endswith(extension) and len(name) > len(stem) + 1 + len(extension)
-                and name.startswith((f'{stem}.', f'{stem}-'))):
-            path = os.path.join(directory or '.', name)
-            if os.path.isfile(path) and os.stat(path).st_size > 0:
-                return True
-    return False
-
-
-def check_setup_overlay_env_names(env):
-    """Return the names an overlay file for ``env`` may use, without duplicates.
-
-    These are the name as given, then its full, short and public names, so an overlay can be
-    named with whichever alias is most natural (e.g. ``smaht-wolf`` or ``wolf``; ``data`` or
-    ``smaht-production``). Resolving the aliases may load the env config from S3.
-    """
-    names = []
-    for name in (env, full_env_name(env), short_env_name(env), public_env_name(env)):
-        if name and name not in names:
-            names.append(name)
-    return names
-
-
-def locate_check_setup_overlay(check_setup_file, env, overlay_dir=None):
-    """Return the environment overlay file for the given setup file and env, if there is one.
-
-    For a setup file ``<stem><ext>`` (e.g. ``check_setup.json``), looks in ``overlay_dir``
-    (default, also used when empty: the setup file's directory; callers pass
-    ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``) for non-empty files named ``<stem>.<name><ext>`` or
-    ``<stem>-<name><ext>``, where ``<name>`` is any alias of ``env`` (see
-    ``check_setup_overlay_env_names``). More than one distinct matching file is an error
-    (``BadCheckSetup``), since it would be ambiguous which applies. The overlay is applied as an
-    RFC 7396 merge patch (see ``merge_check_setup_patch``): ``null`` deletes a key, arrays and
-    scalars replace.
-    """
-    if not check_setup_file or not env:
-        return None
-    directory = overlay_dir or os.path.dirname(check_setup_file)
-    stem, extension = os.path.splitext(os.path.basename(check_setup_file))
-    if not has_check_setup_overlay_candidates(directory, stem, extension):
-        return None
-    matches = {}  # realpath -> first path found for it, in lookup order
-    for name in check_setup_overlay_env_names(env):
-        for candidate in (f'{stem}.{name}{extension}', f'{stem}-{name}{extension}'):
-            path = os.path.join(directory, candidate)
-            if os.path.isfile(path) and os.stat(path).st_size > 0:
-                matches.setdefault(os.path.realpath(path), path)
-    if len(matches) > 1:
-        raise BadCheckSetup(f'More than one check setup overlay matches environment "{env}":'
-                            f' {", ".join(matches.values())}. Keep only one.')
-    return next(iter(matches.values()), None)
-
-
 class CheckHandler(object):
     """
     Class CheckHandler is a collection of utils related to checks
     """
-    def __init__(self, foursight_prefix, check_package_name='foursight_core', check_setup_file=None,
-                 env=None, check_setup_overlay_file=None, strict_environment=True):
+    def __init__(self, foursight_prefix, check_package_name='foursight_core', check_setup_file=None, env=None,
+                 strict_environment=True):
         self.prefix = foursight_prefix
         self.check_package_name = check_package_name
         self.decorators = Decorators(foursight_prefix)
@@ -109,7 +31,7 @@ class CheckHandler(object):
         self.ActionResult = self.decorators.ActionResult
         self.CHECK_DECO = self.decorators.CHECK_DECO
         self.ACTION_DECO = self.decorators.ACTION_DECO
-        self.environment = Environment(self.prefix)
+        self._environment = None  # created on first use; only strict env-name validation needs it
 
         # read in the check_setup.json and parse it
         # NOTE: previously, we globbed for all possible paths - no reason to do this IMO, just check
@@ -122,31 +44,26 @@ class CheckHandler(object):
             raise BadCheckSetup(f"Did not locate the specified check setup file: {check_setup_file}")
         self.CHECK_SETUP_FILE = check_setup_file  # for display/troubleshooting
         with open(check_setup_file, 'r') as jfile:
-            raw_setup = json.load(jfile)
-        self.CHECK_SETUP_RAW = copy.deepcopy(raw_setup)
-        self.CHECK_SETUP_SOURCE = check_setup_file
-        if check_setup_overlay_file is None and env:
-            check_setup_overlay_file = locate_check_setup_overlay(
-                check_setup_file, env, os.environ.get('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR'))
-        if check_setup_overlay_file:
-            try:
-                with open(check_setup_overlay_file, 'r') as jfile:
-                    overlay = json.load(jfile)
-                raw_setup = merge_check_setup_patch(raw_setup, overlay)
-                self.CHECK_SETUP_SOURCE = f'{check_setup_file} + {check_setup_overlay_file}'
-            except (OSError, ValueError) as e:
-                raise BadCheckSetup(f'Unable to load check setup overlay {check_setup_overlay_file}: {e}') from e
-        self.CHECK_SETUP_EFFECTIVE = self.expand_check_setup(raw_setup, env)
-        # Validate and finalize CHECK_SETUP. Name/schema validation is deliberately
-        # offline; strict environment validation is available when requested.
-        logger.debug(f"foursight_core/CheckHandler: Validating check_setup.json file: {self.CHECK_SETUP_SOURCE}")
+            self.CHECK_SETUP = json.load(jfile)
+        logger.debug(f"foursight_core/CheckHandler: Loaded check_setup.json file: {check_setup_file} ...")
+        logger.debug(self.CHECK_SETUP)
+        # Validate and finalize CHECK_SETUP. Check-name and schema validation is offline; schedule
+        # environment names are checked against the environment service unless strict_environment is False.
+        logger.debug(f"foursight_core/CheckHandler: Validating check_setup.json file: {check_setup_file}")
+        self.CHECK_SETUP = self.expand_check_setup(self.CHECK_SETUP, env)
         try:
-            self.CHECK_SETUP = self.validate_check_setup(self.CHECK_SETUP_EFFECTIVE,
-                                                         strict_environment=strict_environment)
+            self.CHECK_SETUP = self.validate_check_setup(self.CHECK_SETUP, strict_environment=strict_environment)
         except BadCheckSetup as e:
-            raise BadCheckSetup(f'{e} (source: {self.CHECK_SETUP_SOURCE})') from e
-        self.CHECK_SETUP_EFFECTIVE = self.CHECK_SETUP
+            raise BadCheckSetup(f'{e} (source: {check_setup_file})') from e
         logger.debug(f"foursight_core/CheckHandler: Done validating check_setup.json file: {check_setup_file}")
+
+    @property
+    def environment(self):
+        # Created lazily because constructing it needs the declared foursight bucket prefix (i.e. the
+        # global env configuration), which offline validation (strict_environment=False) must not need.
+        if self._environment is None:
+            self._environment = Environment(self.prefix)
+        return self._environment
 
     def get_module_names(self):
         """ Pulls checks from both the pass check_package_name and foursight_core itself (if they differ) """
@@ -248,10 +165,6 @@ class CheckHandler(object):
                                     f' but does not have a proper check function defined.')
         return check_setup
 
-    def get_check_setup(self, raw=False):
-        """Return raw (unmerged) or effective (overlay-applied) setup data."""
-        return copy.deepcopy(self.CHECK_SETUP_RAW if raw else self.CHECK_SETUP_EFFECTIVE)
-
     def validate_check_setup(self, check_setup, strict_environment=True):
         """
         Go through the check_setup json that was read in and make sure everything
@@ -292,7 +205,10 @@ class CheckHandler(object):
                     raise BadCheckSetup(f'Schedule "{sched_name}" for "{check_name}" in check_setup.json'
                                         f' must have a dictionary value.')
                 for env_name, env_detail in schedule.items():
-                    env_name = infer_foursight_from_env(envname=env_name)
+                    # Resolving and checking env names reads the global env bucket, so it is skipped
+                    # entirely (not just the existence check) when strict_environment is False.
+                    if strict_environment:
+                        env_name = infer_foursight_from_env(envname=env_name)
                     if strict_environment and not self.environment.is_valid_environment_name(
                             env_name, or_all=True, strict=True):
                         raise BadCheckSetup(f'Environment "{env_name}" in schedule "{sched_name}" for "{check_name}"'
@@ -321,8 +237,8 @@ class CheckHandler(object):
                         else:
                             # confirm all dependencies are legitimate check names
                             for dep_id in env_detail['dependencies']:
-                                # Check against the setup being validated (base + overlay), since
-                                # self.CHECK_SETUP is not yet assigned during __init__.
+                                # Check against the setup being validated (which may not be
+                                # self.CHECK_SETUP), so any setup can be validated on its own.
                                 checks_in_schedule = [
                                     name for name, detail in check_setup.items()
                                     if isinstance(detail, dict) and isinstance(detail.get('schedule'), dict)

@@ -41,7 +41,7 @@ from dcicutils.secrets_utils import (get_identity_name, get_identity_secrets)
 from dcicutils.redis_tools import RedisSessionToken, RedisException, SESSION_TOKEN_COOKIE
 from .app import app
 from .boto_sqs import boto_sqs_client
-from .check_utils import CheckHandler, locate_check_setup_overlay
+from .check_utils import CheckHandler
 from .deploy import Deploy
 from .environment import Environment
 from .fs_connection import FSConnection
@@ -123,11 +123,8 @@ class AppUtilsCore(ReactApi, Routes):
         self.stage = Stage(self.prefix)
         self.sqs = SQS(self.prefix)
         self.check_setup_file = self._locate_check_setup_file()
-        self.check_setup_overlay_file = self._locate_check_setup_overlay_file(
-            self.check_setup_file, self.get_default_env())
         logger.info(f"Using check_setup file: {self.check_setup_file}")
-        self.check_handler = CheckHandler(self.prefix, self.package_name, self.check_setup_file,
-                                          self.get_default_env(), self.check_setup_overlay_file)
+        self.check_handler = CheckHandler(self.prefix, self.package_name, self.check_setup_file, self.get_default_env())
         self.CheckResult = self.check_handler.CheckResult
         self.ActionResult = self.check_handler.ActionResult
         self.jin_env = jinja2.Environment(
@@ -2020,15 +2017,14 @@ class AppUtilsCore(ReactApi, Routes):
         return set(complete)
 
     def _locate_check_setup_file(self) -> Optional[str]:
-        return self._locate_config_file(AppUtilsCore.CHECK_SETUP_FILE_NAME)
-
-    def _locate_check_setup_overlay_file(self, setup_file: Optional[str], env: Optional[str]) -> Optional[str]:
-        """Find the optional environment overlay for the selected setup file.
-
-        Delegates to ``check_utils.locate_check_setup_overlay`` (naming and alias rules are there);
-        an empty FOURSIGHT_CHECK_SETUP_OVERLAY_DIR means the setup file's own directory.
-        """
-        return locate_check_setup_overlay(setup_file, env, os.environ.get('FOURSIGHT_CHECK_SETUP_OVERLAY_DIR') or None)
+        check_setup_file = self._locate_config_file(AppUtilsCore.CHECK_SETUP_FILE_NAME)
+        core_placeholder = os.path.join(os.path.dirname(__file__), AppUtilsCore.CHECK_SETUP_FILE_NAME)
+        if not check_setup_file or os.path.realpath(check_setup_file) == os.path.realpath(core_placeholder):
+            # No resolved check_setup.json was packaged (or set up for a local run), so this Foursight
+            # will have no checks. See foursight_core.check_setup_resolver.
+            logger.error(f"No application check_setup.json was found; using {check_setup_file or 'nothing'}."
+                         f" Foursight will have no checks. Resolve one with foursight-resolve-check-setup.")
+        return check_setup_file
 
     def _locate_config_file(self, file_name: str) -> Optional[str]:
         """

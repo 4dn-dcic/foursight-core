@@ -8,26 +8,24 @@ Change Log
 
 5.11.0
 ======
-* 2026-12-07
-* Added optional per-environment check-setup overlays: ``check_setup.<env>.json`` (or
-  ``check_setup-<env>.json``) beside the base setup file, or in
-  ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR``, is applied as an RFC 7396 JSON merge patch
-  (``null`` deletes a key; arrays and scalars replace; inputs are not mutated). ``<env>`` may
-  be any of the environment's names: as given, full, short or public (e.g. ``smaht-wolf`` or
-  ``wolf``). More than one distinct matching overlay file is a ``BadCheckSetup`` error. An
-  empty ``FOURSIGHT_CHECK_SETUP_OVERLAY_DIR`` means the setup file's directory. See
-  ``locate_check_setup_overlay``, ``check_setup_overlay_env_names`` and
-  ``merge_check_setup_patch`` in ``check_utils.py``.
-* ``CheckHandler.CHECK_SETUP`` is the effective (overlay-applied, validated) setup;
-  ``CHECK_SETUP_RAW`` holds the base file contents and ``get_check_setup(raw=...)`` returns a
-  copy of either. Setup errors now name their source file(s).
-* Added ``CheckHandler(strict_environment=...)`` (default ``True``) and
-  ``validate_check_names`` so check-name/schema validation can skip the per-environment
-  existence check. This is not fully offline: constructing ``CheckHandler`` and resolving
-  environment names still read the global env bucket configuration. Schedule dependencies are
-  validated against the setup being validated.
-* React API: ``Checks.from_check_handler``; ``get_checks_raw`` returns the effective setup and
-  the new ``get_checks_base`` returns the pre-overlay setup.
+* 2026-12-09
+* Added ``foursight_core.check_setup_resolver`` and the ``foursight-resolve-check-setup`` console
+  script. A Foursight app keeps one complete, tracked check setup per AWS account in
+  ``<app package>/check_setups/<name>.json``, naming that account's envs literally (the
+  ``<env-name>`` placeholder is rejected). Resolving selects a file (an alternate file path for
+  testing, else a name, else the app's only file), validates it and copies it byte for byte to the
+  untracked ``check_setup.json`` used by a deployment or a ``chalice local`` run, with a
+  ``<out>.meta.json`` provenance sidecar. The same code serves provisioning and local runs.
+  ``FOURSIGHT_CHECK_SETUP_FILE`` / ``FOURSIGHT_CHECK_SETUP_NAME`` are read when no option is given.
+* Added ``CheckHandler(strict_environment=...)`` (default ``True``) and ``validate_check_names``.
+  With ``strict_environment=False`` validation (structure, check names, dependencies) needs no env
+  configuration: schedule env names are neither resolved nor checked against the global env bucket,
+  and ``CheckHandler.environment`` is only created when needed. (Importing an app's check modules
+  may still need AWS credentials, e.g. foursight-smaht's, through tibanna.)
+  Setup errors now name their source file. ``validate_check_setup`` checks schedule dependencies
+  against the setup passed to it instead of ``self.CHECK_SETUP``.
+* Locating foursight-core's own empty placeholder ``check_setup.json`` (no app check setup was
+  resolved) now logs an ERROR instead of silently running with no checks.
 
 
 5.10.5
