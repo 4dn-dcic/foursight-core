@@ -9,8 +9,15 @@ configuration; it does not launch an ECS task.
 Network authority
 -----------------
 
-The environment must identify exactly one ECS cluster using the existing
-environment/cluster association rules. The resolver reads that cluster's active
+The environment must identify exactly one ECS cluster; the choice does not depend
+on the order of the cluster list. In a blue/green account (any cluster name is
+blue- or green-dominant) the ECS role convention is authoritative for the ``data``
+and ``staging`` environments: ``data`` uses the green cluster and ``staging`` the
+blue cluster, whichever environment color is currently production. The general
+environment-name match is not consulted for them there, because blue/green stack
+prefixes make it match both clusters. Other environments, and accounts without
+colored clusters, use the environment-name match, which must also be unique.
+The resolver reads that cluster's active
 services with paginated ``ListServices`` and batched ``DescribeServices`` calls.
 It uses the deployed ``awsvpcConfiguration`` for services with the requested task
 definition family, ignoring revision differences. If no service uses that family

@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from foursight_core.react.api import aws_ecs_tasks as tasks
 from foursight_core.react.api.envs import Envs
 from foursight_core.react.api import aws_ecs_task_network as discovery
+from foursight_core.react.api.aws_ecs_types import get_cluster_associated_with_env
 
 
 ENV = {key: "smaht-dev-srce" for key in ["name", "full_name", "short_name", "public_name", "foursight_name"]}
@@ -298,3 +299,130 @@ def test_standard_blue_green_clusters_select_by_environment_color(network, monke
     result = tasks.get_aws_ecs_tasks_for_running(Envs([env]))[0]
     assert result["cluster_arn"] == blue
     assert result["vpc"]["id"] == "vpc-Application"
+
+
+# Blue/green production: both clusters share the stack prefix "blue-green", and which env
+# color is production flips. The ECS convention binds data->green and staging->blue cluster.
+BG_STACK = "c4-ecs-blue-green-smaht-production-stack"
+BG_CLUSTER = "arn:aws:ecs:us-east-1:000000000000:cluster/" + BG_STACK + "-SmahtProduction{color}-AbCdEf123456"
+BG_TASK = "arn:aws:ecs:us-east-1:000000000000:task-definition/" + BG_STACK + "-Smaht{color}Deployment-mIHBLXIQ1pok:3"
+BG_CLUSTERS = {color: BG_CLUSTER.format(color=color) for color in ["green", "blue"]}
+BG_NETWORK = {BG_CLUSTERS["blue"]: "Application", BG_CLUSTERS["green"]: "Compute"}
+
+
+def blue_green_envs(production_color):
+    staging_color = "green" if production_color == "blue" else "blue"
+    return [{"name": f"smaht-production-{color}", "short_name": f"production-{color}",
+             "full_name": f"smaht-production-{color}", "public_name": alias, "foursight_name": alias}
+            for color, alias in [(production_color, "data"), (staging_color, "staging")]]
+
+
+@pytest.fixture
+def blue_green(network, monkeypatch):
+    # Give each cluster a distinct service network so the network proves which cluster was used.
+    _, _, _, ecs, service = network
+
+    def services(cluster, services):
+        name = BG_NETWORK[cluster]
+        config = {"subnets": [f"subnet-{name}"], "securityGroups": [f"sg-{name}"]}
+        return {"services": [dict(service, networkConfiguration={"awsvpcConfiguration": config})],
+                "failures": []}
+
+    ecs.get_paginator.return_value.paginate.side_effect = lambda cluster: [{"serviceArns": [cluster + "/portal"]}]
+    ecs.describe_services.side_effect = services
+    monkeypatch.setattr(tasks, "_get_cluster_arns", lambda: list(BG_CLUSTERS.values()))
+    monkeypatch.setattr(tasks, "_get_task_definition_arns",
+                        lambda: [BG_TASK.format(color=color) for color in ["blue", "green"]])
+    return network
+
+
+@pytest.mark.parametrize("production_color", ["blue", "green"])
+@pytest.mark.parametrize("cluster_order", [["green", "blue"], ["blue", "green"]])
+def test_blue_green_role_mapping_resolves_one_cluster_per_env(production_color, cluster_order):
+    envs = Envs(blue_green_envs(production_color))
+    clusters = [BG_CLUSTERS[color] for color in cluster_order]
+    data, staging = envs.get_known_envs()
+    assert get_cluster_associated_with_env(data, envs, clusters) == BG_CLUSTERS["green"]
+    assert get_cluster_associated_with_env(staging, envs, clusters) == BG_CLUSTERS["blue"]
+
+
+@pytest.mark.parametrize("production_color", ["blue", "green"])
+@pytest.mark.parametrize("cluster_order", [["green", "blue"], ["blue", "green"]])
+def test_blue_green_tasks_use_role_cluster_and_its_network(blue_green, monkeypatch, production_color, cluster_order):
+    monkeypatch.setattr(tasks, "_get_cluster_arns", lambda: [BG_CLUSTERS[color] for color in cluster_order])
+    staging_color = "green" if production_color == "blue" else "blue"
+    results = {result["env"]["public_name"]: result
+               for result in tasks.get_aws_ecs_tasks_for_running(Envs(blue_green_envs(production_color)))}
+    assert set(results) == {"data", "staging"}
+    data, staging = results["data"], results["staging"]
+    # Task definitions follow the env color; clusters follow the data/staging role.
+    assert data["task_definition_arn"] == BG_TASK.format(color=production_color)
+    assert staging["task_definition_arn"] == BG_TASK.format(color=staging_color)
+    assert data["cluster_arn"] == BG_CLUSTERS["green"]
+    assert staging["cluster_arn"] == BG_CLUSTERS["blue"]
+    for result, name in [(data, "Compute"), (staging, "Application")]:
+        assert "network_error" not in result
+        assert result["vpc"]["id"] == f"vpc-{name}"
+        assert result["security_group"]["id"] == f"sg-{name}"
+        assert result["subnets"] == [{"id": f"subnet-{name}", "name": f"{name}Private"}]
+
+
+@pytest.mark.parametrize("production_color", ["blue", "green"])
+def test_blue_green_role_cluster_missing_or_ambiguous_fails_closed(blue_green, monkeypatch, production_color):
+    # Two green clusters for data, and staging's blue cluster absent: neither may guess.
+    other_green = BG_CLUSTERS["green"].replace("AbCdEf123456", "ZyXwVu654321")
+    monkeypatch.setattr(tasks, "_get_cluster_arns", lambda: [BG_CLUSTERS["green"], other_green])
+    results = tasks.get_aws_ecs_tasks_for_running(Envs(blue_green_envs(production_color)))
+    assert len(results) == 2
+    for result in results:
+        assert "cluster_arn" not in result
+        assert result["network_error"] == "task_cluster_missing_or_ambiguous"
+    blue_green[3].get_paginator.assert_not_called()
+
+
+def test_non_role_env_still_resolves_by_name_among_blue_green_clusters(monkeypatch):
+    # A colored env without a data/staging alias keeps the general name/color match.
+    env = {key: "smaht-production-blue" for key in ENV}
+    envs = Envs([env])
+    assert get_cluster_associated_with_env(env, envs, list(BG_CLUSTERS.values())) == BG_CLUSTERS["blue"]
+
+
+def test_name_only_env_resolves_unique_cluster_and_rejects_ambiguity():
+    envs = Envs([ENV.copy()])
+    env = envs.get_known_envs()[0]
+    other = CLUSTER.replace("smaht-dev-srce", "smaht-dev-other")
+    assert get_cluster_associated_with_env(env, envs, [other, CLUSTER]) == CLUSTER
+    assert get_cluster_associated_with_env(env, envs, [CLUSTER, CLUSTER + "-other"]) is None
+    assert get_cluster_associated_with_env(env, envs, [other]) is None
+
+
+@pytest.mark.parametrize("production_color", ["blue", "green"])
+@pytest.mark.parametrize("present_color", ["green", "blue"])
+def test_blue_green_role_env_never_falls_back_to_other_roles_cluster(production_color, present_color):
+    # Only one colored cluster exists: its role env gets it; the other role env must not
+    # fall back to a color/name match onto it (e.g. green staging onto data's green cluster).
+    envs = Envs(blue_green_envs(production_color))
+    data, staging = envs.get_known_envs()
+    cluster = BG_CLUSTERS[present_color]
+    assert get_cluster_associated_with_env(data, envs, [cluster]) == (cluster if present_color == "green" else None)
+    assert get_cluster_associated_with_env(staging, envs, [cluster]) == (cluster if present_color == "blue" else None)
+
+
+def test_role_mapping_takes_precedence_over_name_match():
+    envs = Envs(blue_green_envs("blue"))
+    data, staging = envs.get_known_envs()
+    uncolored = CLUSTER.replace("smaht-dev-srce", "smaht-data-staging")
+    clusters = [uncolored, BG_CLUSTERS["blue"], BG_CLUSTERS["green"]]
+    assert get_cluster_associated_with_env(data, envs, clusters) == BG_CLUSTERS["green"]
+    assert get_cluster_associated_with_env(staging, envs, clusters) == BG_CLUSTERS["blue"]
+
+
+def test_role_env_without_colored_clusters_resolves_by_name():
+    data = {key: "data" for key in ENV}
+    data.update(full_name="fourfront-data", foursight_name="data")
+    envs = Envs([data])
+    data = envs.get_known_envs()[0]
+    cluster = CLUSTER.replace("smaht-dev-srce", "c4-ecs-fourfront-data-stack-Cluster")
+    other = CLUSTER.replace("smaht-dev-srce", "c4-ecs-fourfront-hotseat-stack-Cluster")
+    assert get_cluster_associated_with_env(data, envs, [other, cluster]) == cluster
+    assert get_cluster_associated_with_env(data, envs, [other]) is None

@@ -6,6 +6,16 @@ foursight-core
 Change Log
 ----------
 
+5.10.6
+======
+* Fixed React Portal Reindex task launching being disabled ("Reindexing disabled due to
+  errors") when blue is production: the ``data``/``staging`` envs each matched both
+  blue/green ECS clusters. The ECS role convention (``data`` -> green cluster, ``staging`` ->
+  blue cluster) is now authoritative over the env-name fallback whenever clusters are
+  blue/green, in either production orientation; resolution is unique-or-none and
+  independent of cluster order, so a missing or ambiguous cluster still fails closed.
+
+
 5.10.5
 ======
 * Resolve React reindex/deployment launch networking from deployed ECS services,

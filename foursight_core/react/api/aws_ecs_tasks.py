@@ -19,13 +19,6 @@ def get_aws_ecs_tasks_for_running(envs: Envs, task_definition_type: Optional[str
     task_definition_arns = _get_task_definition_arns()
     tasks_for_running = []
 
-    def get_cluster_for_env(clusters: List[str], env: Optional[Dict]) -> Optional[str]:
-        if not env:
-            return None
-        matches = [cluster for cluster in clusters
-                   if get_cluster_associated_with_env(env, envs=envs, clusters=[cluster])]
-        return matches[0] if len(matches) == 1 else None
-
     def add_task_for_running(task: Dict) -> None:
         # Add the given task to the given task list, but make sure we don't have a duplicate,
         # meaning more than one task with the same "name" (i.e. e.g. "deploy") as determined
@@ -93,7 +86,7 @@ def get_aws_ecs_tasks_for_running(envs: Envs, task_definition_type: Optional[str
             "env": task_env
         }
         # Get the AWS cluster to use for any task run for this particular environment.
-        cluster_for_env = get_cluster_for_env(clusters, task_env)
+        cluster_for_env = get_cluster_associated_with_env(task_env, envs=envs, clusters=clusters)
         if cluster_for_env:
             task_for_running["cluster_arn"] = cluster_for_env
         task_for_running.update(get_task_network(envs, task_env, task_definition_arn,
