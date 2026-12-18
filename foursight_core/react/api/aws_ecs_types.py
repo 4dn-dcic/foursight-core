@@ -34,18 +34,23 @@ def get_env_associated_with_cluster(cluster_arn: str, envs: Envs) -> Optional[di
 
 
 def get_cluster_associated_with_env(env: dict, envs: Envs, clusters: List[str]) -> Optional[str]:
+    """
+    Returns the one cluster (ARN) from the given list for the given environment, or None if there
+    is no such cluster or more than one; never an arbitrary first match, and independent of order.
+
+    For (AWS ECS) clusters (and services), as opposed to task definitions, the data env always
+    runs on the green cluster and staging on the blue cluster, whichever env color is currently
+    production. When any cluster is blue/green colored that role mapping is authoritative for a
+    data/staging env: the name match below can match both clusters (each cluster name has the
+    "blue-green" stack prefix plus its own color), so it is not consulted.
+    Otherwise, e.g. for non-blue/green envs, the env name must be contained in exactly one cluster.
+    """
     if not isinstance(env, dict) or not isinstance(envs, Envs) or not isinstance(clusters, list):
         return None
-    is_env_staging = Envs._env_is_staging(env)
-    is_env_data = Envs._env_is_data(env)
-    if is_env_staging or is_env_data:
-        # For (AWS ECS) clusters (and services), as opposed to task
-        # definitions, staging is always blue and data is always green.
-        for cluster_arn in clusters:
-            if is_env_staging and Envs._value_is_blue(cluster_arn):
-                return cluster_arn
-            elif is_env_data and Envs._value_is_green(cluster_arn):
-                return cluster_arn
-    for cluster_arn in clusters:
-        if envs._env_contained_within(env, cluster_arn):
-            return cluster_arn
+    if Envs._env_is_staging(env) or Envs._env_is_data(env):
+        role_value_matches = Envs._value_is_blue if Envs._env_is_staging(env) else Envs._value_is_green
+        if any(Envs._value_is_blue(cluster_arn) or Envs._value_is_green(cluster_arn) for cluster_arn in clusters):
+            matches = [cluster_arn for cluster_arn in clusters if role_value_matches(cluster_arn)]
+            return matches[0] if len(matches) == 1 else None
+    matches = [cluster_arn for cluster_arn in clusters if envs._env_contained_within(env, cluster_arn)]
+    return matches[0] if len(matches) == 1 else None
